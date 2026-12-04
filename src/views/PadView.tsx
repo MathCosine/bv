@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { Board, type ViewInfo } from '../board/Board'
 import { PAPER_LABELS } from '../board/paper'
 import {
-  DEFAULT_TOOLS, ERASER_SIZES, HIGHLIGHT_COLORS, HIGHLIGHT_SIZES, PEN_COLORS, PEN_SIZES,
+  DEFAULT_TOOLS, ERASER_SIZES, HIGHLIGHT_COLORS, HIGHLIGHT_SIZES, LASER_COLORS, PEN_COLORS, PEN_SIZES,
   type ToolName, type ToolState,
 } from '../ink/tools'
+import { transformStroke } from '../ink/stroke'
 import type { Backend } from '../lib/backend'
 import { pref, setPref } from '../lib/config'
 import type { Hub } from '../lib/hub'
@@ -14,13 +15,13 @@ import type { Session } from '../lib/session'
 import type { PageRef, Paper, Rect } from '../lib/types'
 import { PodColumn, type PodContext } from '../pods/Pods'
 import {
-  IconBack, IconCamera, IconCopy, IconLeft, IconMore, IconPages, IconPlus, IconRedo, IconRight, IconSidebar, IconTrash,
-  IconUndo, ToolEraser, ToolHighlighter, ToolLaser, ToolLasso, ToolPen,
+  IconCamera, IconCopy, IconEraser, IconHighlighter, IconLaser, IconLasso, IconLeft, IconMore, IconPages, IconPen,
+  IconPlus, IconRedo, IconRight, IconSidebar, IconTrash, IconUndo,
 } from '../ui/icons'
 import { useOutside, useSubscribe, useToast } from '../ui/hooks'
 import { PageGrid } from './PageGrid'
 import { exportPdf } from './exportPdf'
-import { ToolOptions } from './ToolOptions'
+import { Switch, ToolOptions } from './ToolOptions'
 
 interface Props {
   session: Session
@@ -47,7 +48,7 @@ export function PadView({ session, hub, backend, onExit }: Props) {
   const [sel, setSel] = useState<Rect | null>(null)
   const [pop, setPop] = useState<null | 'more' | 'add' | 'opts'>(null)
   const [grid, setGrid] = useState(false)
-  const [compact, setCompact] = useState(() => window.innerWidth < 1060)
+  const [compact, setCompact] = useState(() => window.innerWidth < 1100)
   const [toast, setToast] = useToast()
   const [, bump] = useReducer((n: number) => n + 1, 0)
 
@@ -124,7 +125,7 @@ export function PadView({ session, hub, backend, onExit }: Props) {
   }, [followZoom, hub, lesson.id])
 
   useEffect(() => {
-    const r = () => setCompact(window.innerWidth < 1060)
+    const r = () => setCompact(window.innerWidth < 1100)
     window.addEventListener('resize', r)
     return () => window.removeEventListener('resize', r)
   }, [])
@@ -190,6 +191,19 @@ export function PadView({ session, hub, backend, onExit }: Props) {
     const ids = session.ink.get(p.id).map((s) => s.id)
     if (ids.length) session.ink.commit({ page: p.id, remove: ids, add: [] }, false)
     session.setPages(lesson.pages.filter((x) => x.id !== p.id))
+  }
+
+  /** A second copy of this page, ink and all, right after it. */
+  const duplicatePage = () => {
+    setPop(null)
+    const cur = lesson.pages[index]
+    if (!cur) return
+    const copy: PageRef = { ...cur, id: uid(8) }
+    const strokes = session.ink.get(cur.id).map((st) => transformStroke(st, [1, 0, 0, 1, 0, 0], uid()))
+    session.setPages([...lesson.pages.slice(0, index + 1), copy, ...lesson.pages.slice(index + 1)])
+    if (strokes.length) session.ink.commit({ page: copy.id, remove: [], add: strokes }, false)
+    requestAnimationFrame(() => boardRef.current?.goTo(index + 1))
+    setToast('Page duplicated')
   }
 
   const clearPage = () => {
@@ -264,128 +278,129 @@ export function PadView({ session, hub, backend, onExit }: Props) {
   const projOnline = !!hub.peer('projector')
   const statusText =
     session.saveState === 'error'
-      ? 'not saved · retrying'
+      ? 'Not saved · retrying'
       : hub.status !== 'live'
-        ? 'offline'
+        ? 'Offline'
         : projOnline
           ? session.cover
-            ? 'projector covered'
-            : 'on the projector'
-          : 'projector not connected'
+            ? 'Projector covered'
+            : 'On the projector'
+          : 'Projector not connected'
 
   const t = tools
-  const quickRow = (colors: { name: string; value: string }[], value: string, set: (c: string) => void) => (
-    <div className="swatch-row">
+  const set = (p: Partial<ToolState>) => setTools({ ...t, ...p })
+  const TOOLS: { id: ToolName; label: string; key: string; Icon: typeof IconPen; ink?: string }[] = [
+    { id: 'pen', label: 'Pen', key: 'P', Icon: IconPen, ink: t.penColor },
+    { id: 'highlighter', label: 'Highlighter', key: 'H', Icon: IconHighlighter, ink: t.hlColor },
+    { id: 'eraser', label: 'Eraser', key: 'E', Icon: IconEraser },
+    { id: 'lasso', label: 'Lasso', key: 'L', Icon: IconLasso },
+    { id: 'laser', label: 'Laser pointer', key: 'K', Icon: IconLaser, ink: t.laserColor },
+  ]
+
+  const dots = (colors: { name: string; value: string }[], value: string, pick: (c: string) => void) => (
+    <div className="dots">
       {colors.map((c) => (
-        <button key={c.value} title={c.name} className={`sw${value === c.value ? ' on' : ''}`} style={{ background: c.value }} onClick={() => set(c.value)} />
+        <button key={c.value} title={c.name} aria-label={c.name} className={`dot-btn${value === c.value ? ' on' : ''}`} onClick={() => pick(c.value)}>
+          <i style={{ background: c.value }} />
+        </button>
       ))}
       {!colors.some((c) => c.value === value) && (
-        <button title="Your colour" className="sw on" style={{ background: value }} onClick={() => setPop('opts')} />
+        <button title="Your colour" aria-label="Your colour" className="dot-btn on" onClick={() => setPop('opts')}>
+          <i style={{ background: value }} />
+        </button>
       )}
     </div>
   )
-  const colorPicker = (
-    <>
-      {t.tool === 'pen' && (
-        <>
-          {quickRow(PEN_COLORS, t.penColor, (c) => setTools({ ...t, penColor: c }))}
-          <div className="size-row">
-            {PEN_SIZES.map((sz, i) => (
-              <button key={sz} className={Math.abs(t.penSize - sz) < 0.05 ? 'on' : ''} onClick={() => setTools({ ...t, penSize: sz })} aria-label={`Pen size ${i + 1}`}>
-                <i style={{ width: 4 + i * 4, height: 4 + i * 4, background: t.penColor }} />
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-      {t.tool === 'highlighter' && (
-        <>
-          {quickRow(HIGHLIGHT_COLORS, t.hlColor, (c) => setTools({ ...t, hlColor: c }))}
-          <div className="size-row">
-            {HIGHLIGHT_SIZES.map((sz, i) => (
-              <button key={sz} className={Math.abs(t.hlSize - sz) < 0.5 ? 'on' : ''} onClick={() => setTools({ ...t, hlSize: sz })} aria-label={`Highlighter size ${i + 1}`}>
-                <i style={{ width: 6 + i * 4, height: 10 + i * 4, borderRadius: 2, background: t.hlColor }} />
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </>
+  const sizes = (list: number[], value: number, pick: (v: number) => void, color: string, tall = false) => (
+    <div className="sizes">
+      {list.map((sz, i) => (
+        <button key={sz} className={`size-btn${Math.abs(value - sz) < 0.3 ? ' on' : ''}`} onClick={() => pick(sz)} aria-label={`Size ${i + 1}`}>
+          <i style={{ width: tall ? 6 + i * 3 : 4 + i * 3.5, height: tall ? 11 + i * 3 : 4 + i * 3.5, borderRadius: tall ? 2 : 99, background: color }} />
+        </button>
+      ))}
+    </div>
   )
+  const quick =
+    t.tool === 'pen' ? (
+      <>
+        {dots(PEN_COLORS, t.penColor, (c) => set({ penColor: c }))}
+        {sizes(PEN_SIZES, t.penSize, (v) => set({ penSize: v }), t.penColor)}
+      </>
+    ) : t.tool === 'highlighter' ? (
+      <>
+        {dots(HIGHLIGHT_COLORS, t.hlColor, (c) => set({ hlColor: c }))}
+        {sizes(HIGHLIGHT_SIZES, t.hlSize, (v) => set({ hlSize: v }), t.hlColor, true)}
+      </>
+    ) : t.tool === 'eraser' ? (
+      <>
+        <div className="seg small">
+          <button className={t.eraserMode === 'stroke' ? 'on' : ''} onClick={() => set({ eraserMode: 'stroke' })}>Whole</button>
+          <button className={t.eraserMode === 'precise' ? 'on' : ''} onClick={() => set({ eraserMode: 'precise' })}>Precise</button>
+        </div>
+        <div className="sizes">
+          {ERASER_SIZES.map((sz, i) => (
+            <button key={sz} className={`size-btn${t.eraserSize === sz ? ' on' : ''}`} onClick={() => set({ eraserSize: sz })} aria-label={`Eraser size ${i + 1}`}>
+              <i className="ring" style={{ width: 6 + i * 5, height: 6 + i * 5 }} />
+            </button>
+          ))}
+        </div>
+      </>
+    ) : t.tool === 'laser' ? (
+      <>
+        {dots(LASER_COLORS, t.laserColor, (c) => set({ laserColor: c }))}
+        <div className="seg small">
+          <button className={t.laserStyle === 'trail' ? 'on' : ''} onClick={() => set({ laserStyle: 'trail' })}>Trail</button>
+          <button className={t.laserStyle === 'dot' ? 'on' : ''} onClick={() => set({ laserStyle: 'dot' })}>Dot</button>
+        </div>
+      </>
+    ) : (
+      <span className="quick-hint">Circle or tap ink to select it</span>
+    )
+
+  const currentInk = t.tool === 'pen' ? t.penColor : t.tool === 'highlighter' ? t.hlColor : t.tool === 'laser' ? t.laserColor : null
 
   return (
     <div className="pad">
-      <div className="toolbar">
-        <div className="tb-group tb-left">
-          <button className="icon-btn" onClick={onExit} aria-label="Back to lessons">
-            <IconBack />
+      <header className="toolbar">
+        <div className="tb-left">
+          <button className="tb-back" onClick={onExit} aria-label="Back to lessons">
+            <IconLeft />
           </button>
           <div className="tb-title">
             <b>{lesson.title}</b>
             <small>
-              <i className={`dot ${session.saveState === 'error' || hub.status !== 'live' ? 'bad' : projOnline ? 'live' : 'warn'}`} />
+              <i className={`status-dot ${session.saveState === 'error' || hub.status !== 'live' ? 'bad' : projOnline ? 'live' : 'warn'}`} />
               {statusText}
             </small>
           </div>
         </div>
 
-        <div className="tb-group">
-          <div className="tray-wrap" ref={trayRef}>
-          <div className="tray">
-            <button className={t.tool === 'pen' ? 'on' : ''} onClick={() => pickTool('pen')} aria-label="Pen (P)">
-              <ToolPen color={t.penColor} />
-            </button>
-            <button className={t.tool === 'highlighter' ? 'on' : ''} onClick={() => pickTool('highlighter')} aria-label="Highlighter (H)">
-              <ToolHighlighter color={t.hlColor} />
-            </button>
-            <button className={t.tool === 'eraser' ? 'on' : ''} onClick={() => pickTool('eraser')} aria-label="Eraser (E)">
-              <ToolEraser />
-            </button>
-            <button className={t.tool === 'lasso' ? 'on' : ''} onClick={() => pickTool('lasso')} aria-label="Lasso (L)">
-              <ToolLasso />
-            </button>
-            <button className={t.tool === 'laser' ? 'on' : ''} onClick={() => pickTool('laser')} aria-label="Laser pointer (K)">
-              <ToolLaser />
-            </button>
+        <div className="tb-center" ref={trayRef}>
+          <div className="tools" role="toolbar" aria-label="Tools">
+            {TOOLS.map(({ id, label, key, Icon, ink }) => (
+              <button key={id} className={`tool${t.tool === id ? ' on' : ''}`} onClick={() => pickTool(id)} aria-label={`${label} (${key})`} title={`${label} (${key})`}>
+                <Icon width={22} height={22} />
+                {ink && <i className="tool-ink" style={{ background: ink }} />}
+              </button>
+            ))}
           </div>
+          {compact ? (
+            currentInk && (
+              <button className="dot-btn on quick-color" onClick={() => setPop((p) => (p === 'opts' ? null : 'opts'))} aria-label="Colour and size">
+                <i style={{ background: currentInk }} />
+              </button>
+            )
+          ) : (
+            <div className="quick">{quick}</div>
+          )}
           {pop === 'opts' && (
             <div className="pop tool-pop">
               <ToolOptions tools={t} onChange={setTools} />
             </div>
           )}
-          </div>
-          {(t.tool === 'pen' || t.tool === 'highlighter') &&
-            (compact ? (
-              <button className="icon-btn" onClick={() => setPop((p) => (p === 'opts' ? null : 'opts'))} aria-label="Colour and size">
-                <span className="sw" style={{ display: 'block', width: 24, height: 24, borderRadius: '50%', background: t.tool === 'pen' ? t.penColor : t.hlColor, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.2)' }} />
-              </button>
-            ) : (
-              <>
-                <span className="tb-sep" />
-                {colorPicker}
-              </>
-            ))}
-          {t.tool === 'eraser' && (
-            <>
-              <span className="tb-sep" />
-              <div className="size-row">
-                <button className={`mode${t.eraserMode === 'stroke' ? ' on' : ''}`} onClick={() => setTools({ ...t, eraserMode: 'stroke' })} title="Erase whole strokes">
-                  whole
-                </button>
-                <button className={`mode${t.eraserMode === 'precise' ? ' on' : ''}`} onClick={() => setTools({ ...t, eraserMode: 'precise' })} title="Erase just what you touch">
-                  precise
-                </button>
-                {ERASER_SIZES.map((s, i) => (
-                  <button key={s} className={t.eraserSize === s ? 'on' : ''} onClick={() => setTools({ ...t, eraserSize: s })} aria-label={`Eraser size ${i + 1}`}>
-                    <i style={{ width: 6 + i * 5, height: 6 + i * 5, background: 'transparent', border: '1.5px solid var(--ink)' }} />
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
         </div>
 
-        <div className="tb-group tb-right">
+        <div className="tb-right">
           <button className="icon-btn" onClick={undo} disabled={!canUndo} aria-label="Undo">
             <IconUndo />
           </button>
@@ -400,7 +415,7 @@ export function PadView({ session, hub, backend, onExit }: Props) {
               </button>
             )}
             <span>
-              {index + 1}/{lesson.pages.length}
+              {index + 1} / {lesson.pages.length}
             </span>
             {slides && (
               <button className="icon-btn" onClick={() => goTo(index + 1)} disabled={index >= lesson.pages.length - 1} aria-label="Next page">
@@ -408,12 +423,12 @@ export function PadView({ session, hub, backend, onExit }: Props) {
               </button>
             )}
           </div>
-          <div style={{ position: 'relative' }} ref={addRef}>
-            <button className="icon-btn" onClick={() => setPop((p) => (p === 'add' ? null : 'add'))} aria-label="Add a page">
+          <div className="anchor" ref={addRef}>
+            <button className={`icon-btn${pop === 'add' ? ' on' : ''}`} onClick={() => setPop((p) => (p === 'add' ? null : 'add'))} aria-label="Add a page">
               <IconPlus />
             </button>
             {pop === 'add' && (
-              <div className="pop" style={{ right: -40 }}>
+              <div className="pop add-pop">
                 <h4>Add a page after this one</h4>
                 <div className="paper-pick">
                   {(Object.keys(PAPER_LABELS) as Paper[]).map((p) => (
@@ -426,7 +441,8 @@ export function PadView({ session, hub, backend, onExit }: Props) {
                 <label className="photo-btn">
                   <IconCamera width={20} height={20} />
                   <span>
-                    <b>Photo</b> &middot; take one, or pick from your photos
+                    <b>Photo</b>
+                    <small>Take one, or pick from your photos</small>
                   </span>
                   <input type="file" accept="image/*" hidden onChange={(e) => { void addPhoto(e.target.files?.[0]); e.target.value = '' }} />
                 </label>
@@ -446,42 +462,38 @@ export function PadView({ session, hub, backend, onExit }: Props) {
           >
             <IconSidebar />
           </button>
-          <div style={{ position: 'relative' }} ref={moreRef}>
-            <button className="icon-btn" onClick={() => setPop((p) => (p === 'more' ? null : 'more'))} aria-label="More">
+          <div className="anchor" ref={moreRef}>
+            <button className={`icon-btn${pop === 'more' ? ' on' : ''}`} onClick={() => setPop((p) => (p === 'more' ? null : 'more'))} aria-label="More">
               <IconMore />
             </button>
             {pop === 'more' && (
-              <div className="menu" style={{ right: 0, top: '100%', width: 290 }}>
-                <label>
-                  <input type="checkbox" checked={session.cover} onChange={() => session.setCover(!session.cover)} />
-                  Cover the projector
-                </label>
-                <label>
-                  <input type="checkbox" checked={followZoom} onChange={() => setFollowZoom(!followZoom)} />
-                  Projector zooms in when I do
-                </label>
-                <label>
-                  <input type="checkbox" checked={tools.snap} onChange={() => setTools({ ...tools, snap: !tools.snap })} />
-                  Hold to straighten lines &amp; shapes
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
+              <div className="menu more-menu">
+                <div className="menu-section">
+                  <Switch checked={session.cover} onChange={() => session.setCover(!session.cover)}>Cover the projector</Switch>
+                  <Switch checked={followZoom} onChange={() => setFollowZoom(!followZoom)}>Projector zooms with me</Switch>
+                  <Switch checked={tools.snap} onChange={() => setTools({ ...tools, snap: !tools.snap })}>Hold to straighten shapes</Switch>
+                  <Switch
                     checked={fingerDraw}
                     onChange={() => {
                       setFingerDraw(!fingerDraw)
                       setPref('fingerDraw', !fingerDraw)
                     }}
-                  />
-                  Draw with my finger too
-                </label>
-                <hr />
+                  >
+                    Draw with finger
+                  </Switch>
+                </div>
                 <div className="menu-label">Show as</div>
-                <button onClick={() => session.setMeta({ layout: 'slides' })}>{slides ? '✓ ' : ''}Slides, one page at a time</button>
-                <button onClick={() => session.setMeta({ layout: 'scroll' })}>{!slides ? '✓ ' : ''}Scroll, pages stacked</button>
+                <div className="menu-section pad-x">
+                  <div className="seg full">
+                    <button className={slides ? 'on' : ''} onClick={() => session.setMeta({ layout: 'slides' })}>Slides</button>
+                    <button className={!slides ? 'on' : ''} onClick={() => session.setMeta({ layout: 'scroll' })}>Scroll</button>
+                  </div>
+                </div>
                 <hr />
+                <button onClick={duplicatePage}>Duplicate this page</button>
                 <button onClick={rename}>Rename lesson</button>
                 <button onClick={doExport}>Save as PDF with ink</button>
+                <hr />
                 <button className="danger" onClick={clearPage}>
                   Clear ink on this page
                 </button>
@@ -489,7 +501,7 @@ export function PadView({ session, hub, backend, onExit }: Props) {
             )}
           </div>
         </div>
-      </div>
+      </header>
 
       <div className="pad-main">
         <div className="board-host" ref={hostRef}>
@@ -499,8 +511,11 @@ export function PadView({ session, hub, backend, onExit }: Props) {
               style={{ left: sel.x + sel.w / 2, top: sel.y < 110 ? sel.y + sel.h + 22 : sel.y - 52 }}
             >
               {PEN_COLORS.slice(0, 5).map((c) => (
-                <button key={c.value} className="sw" style={{ background: c.value }} onClick={() => boardRef.current?.recolorSelection(c.value)} aria-label={c.name} />
+                <button key={c.value} className="dot-btn" onClick={() => boardRef.current?.recolorSelection(c.value)} aria-label={c.name}>
+                  <i style={{ background: c.value }} />
+                </button>
               ))}
+              <span className="tb-sep" />
               <button className="icon-btn" onClick={() => boardRef.current?.duplicateSelection()} aria-label="Duplicate">
                 <IconCopy width={20} height={20} />
               </button>

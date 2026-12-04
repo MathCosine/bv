@@ -4,7 +4,7 @@ import type { Role } from '../lib/config'
 import type { Hub } from '../lib/hub'
 import { duplicateLesson, fileUrl } from '../lib/lessons'
 import type { LessonMeta } from '../lib/types'
-import { IconMore, IconPlus } from '../ui/icons'
+import { IconMore, IconPlus, IconTablet } from '../ui/icons'
 import { useOutside, useSubscribe, useToast } from '../ui/hooks'
 import { NewLesson } from './NewLesson'
 
@@ -69,8 +69,8 @@ export function Library({ backend, user, hub, role, onOpen, onSwitchRole, onSign
         ? 'connecting…'
         : 'offline'
       : otherOnline
-        ? `${other === 'pad' ? 'iPad' : 'projector'} connected`
-        : `${other === 'pad' ? 'iPad' : 'projector'} not connected`
+        ? `${other === 'pad' ? 'iPad' : 'Projector'} connected`
+        : `${other === 'pad' ? 'iPad' : 'Projector'} not connected`
   const dot = hub.status !== 'live' ? 'bad' : otherOnline ? 'live' : 'warn'
 
   const acct = useRef<HTMLDivElement>(null)
@@ -80,10 +80,8 @@ export function Library({ backend, user, hub, role, onOpen, onSwitchRole, onSign
     <div className={`library${navigator.maxTouchPoints > 0 ? ' touch' : ''}`}>
       <header className="lib-head">
         <h1 className="wordmark">
+          <img src="./icon.svg" alt="" width={34} height={34} />
           Overhead
-          <svg viewBox="0 0 120 10" preserveAspectRatio="none" aria-hidden>
-            <path d="M2 6C22 3 40 8 62 5s40-3 56 1" />
-          </svg>
         </h1>
         <div className="grow" />
         <div className="lib-meta">
@@ -91,10 +89,10 @@ export function Library({ backend, user, hub, role, onOpen, onSwitchRole, onSign
             <i className={`dot ${dot}`} />
             {statusText}
           </span>
-          <span>this is the {role === 'pad' ? 'iPad' : 'projector'}</span>
+          <span>This is the {role === 'pad' ? 'iPad' : 'projector'}</span>
           <div style={{ position: 'relative' }} ref={acct}>
             <button className="text-btn" onClick={() => setAcctOpen((o) => !o)}>
-              {backend.kind === 'local' ? 'this device only' : user.email}
+              {backend.kind === 'local' ? 'This device only' : user.email}
             </button>
             {acctOpen && (
               <div className="menu" style={{ right: 0, top: '100%' }}>
@@ -110,15 +108,18 @@ export function Library({ backend, user, hub, role, onOpen, onSwitchRole, onSign
 
       {role === 'projector' && (
         <div className="waiting">
-          <b>Open a lesson on your iPad</b> and it&rsquo;ll appear here by itself. Or click one below to get pods ready before class.
+          <IconTablet width={20} height={20} />
+          <span>
+            <b>Open a lesson on your iPad</b> and it&rsquo;ll appear here by itself. Or click one below to get pods ready before class.
+          </span>
         </div>
       )}
 
       <div className="lessons">
         <button className="lesson-card new-card" onClick={() => setCreating(true)}>
           <div className="sheet">
-            <IconPlus width={28} height={28} />
-            New lesson
+            <IconPlus width={26} height={26} />
+            <span>New lesson</span>
           </div>
         </button>
         {lessons?.map((l) => (

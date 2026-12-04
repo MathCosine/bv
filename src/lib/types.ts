@@ -2,7 +2,7 @@
 // lives here so both ends agree on it.
 
 export type Layout = 'slides' | 'scroll'
-export type Paper = 'plain' | 'grid' | 'lines' | 'dots'
+export type Paper = 'plain' | 'grid' | 'biggrid' | 'lines' | 'dots' | 'numberline'
 
 /** Every page is laid out 1000 units wide; height keeps the aspect ratio. */
 export const PAGE_W = 1000
@@ -100,8 +100,8 @@ export type LessonMeta = Pick<Lesson, 'id' | 'title' | 'layout' | 'thumb' | 'upd
 }
 
 export type InkTool = 'pen' | 'highlighter'
-/** fountain: thickens with pressure. felt: an even line, like a felt-tip marker. */
-export type PenStyle = 'fountain' | 'felt'
+/** fountain: thickens with pressure. ballpoint: barely. felt: an even line, like a felt-tip marker. */
+export type PenStyle = 'fountain' | 'ballpoint' | 'felt'
 
 export interface Stroke {
   id: string

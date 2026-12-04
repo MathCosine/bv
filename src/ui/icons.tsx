@@ -97,60 +97,43 @@ export const IconShapes = (p: P) => (
   <svg {...base(p)}><circle cx="8" cy="8" r="3.5" /><rect x="12.5" y="12.5" width="7" height="7" /><path d="M4 20l3.5-6 3.5 6z" /></svg>
 )
 
-// ---- tools: little drawings of the actual objects, standing up in the tray
+// ---- tools
 
-const TOOL_INK = '#2a2723'
-
-export function ToolPen({ color }: { color: string }) {
-  return (
-    <svg width="26" height="50" viewBox="0 0 26 50" aria-hidden>
-      <path d="M8 50V17.5L13 3.5l5 14V50z" fill="#fbf8f1" stroke={TOOL_INK} strokeWidth="1.3" strokeLinejoin="round" />
-      <path d="M10.6 10.6 13 3.5l2.4 7.1z" fill={color} />
-      <path d="M8 17.5h10" stroke={TOOL_INK} strokeWidth="1.1" />
-      <rect x="8" y="24" width="10" height="6" fill={color} />
-      <path d="M8 24h10M8 30h10" stroke={TOOL_INK} strokeWidth="1.1" />
-    </svg>
-  )
-}
-
-export function ToolHighlighter({ color }: { color: string }) {
-  return (
-    <svg width="28" height="50" viewBox="0 0 28 50" aria-hidden>
-      <path d="M6 50V20l3-4h10l3 4v30z" fill="#fbf8f1" stroke={TOOL_INK} strokeWidth="1.3" strokeLinejoin="round" />
-      <path d="M9.5 16 10.5 6.5 18 4.5V16z" fill={color} stroke={TOOL_INK} strokeWidth="1.2" strokeLinejoin="round" />
-      <rect x="6" y="27" width="16" height="10" fill={color} opacity="0.85" />
-      <path d="M6 27h16M6 37h16" stroke={TOOL_INK} strokeWidth="1.1" />
-    </svg>
-  )
-}
-
-export function ToolEraser() {
-  return (
-    <svg width="26" height="50" viewBox="0 0 26 50" aria-hidden>
-      <path d="M6 50V13c0-4.5 2.8-7 7-7s7 2.5 7 7v37z" fill="#f0b4a4" stroke={TOOL_INK} strokeWidth="1.3" />
-      <path d="M6 22h14V50H6z" fill="#7d9bb8" stroke={TOOL_INK} strokeWidth="1.3" />
-      <path d="M6 26h14" stroke={TOOL_INK} strokeWidth="0.9" opacity=".6" />
-    </svg>
-  )
-}
-
-export function ToolLasso() {
-  return (
-    <svg width="30" height="50" viewBox="0 0 30 50" aria-hidden>
-      <path d="M13 50V27h4v23z" fill="#fbf8f1" stroke={TOOL_INK} strokeWidth="1.3" />
-      <ellipse cx="15" cy="14" rx="11" ry="9" fill="none" stroke="#2f5d8a" strokeWidth="1.8" strokeDasharray="3.2 2.6" />
-      <path d="M15 23c0 2 1 3 2 4" fill="none" stroke="#2f5d8a" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-export function ToolLaser() {
-  return (
-    <svg width="26" height="50" viewBox="0 0 26 50" aria-hidden>
-      <path d="M9 50V14.5c0-1.7 1.8-3 4-3s4 1.3 4 3V50z" fill="#3a3632" stroke={TOOL_INK} strokeWidth="1.3" />
-      <circle cx="13" cy="6.5" r="5.5" fill="#ff4a33" opacity="0.25" />
-      <circle cx="13" cy="6.5" r="2.6" fill="#ff3b26" />
-      <rect x="11" y="26" width="4" height="7" rx="1" fill="#c9c2b6" />
-    </svg>
-  )
-}
+export const IconPen = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M16.3 4.2a2.1 2.1 0 0 1 3 3L8.6 17.9 4.5 19.5l1.6-4.1z" />
+    <path d="m14.6 5.9 3.5 3.5" />
+  </svg>
+)
+export const IconHighlighter = (p: P) => (
+  <svg {...base(p)}>
+    <path d="m9.2 13.6 7-7a2.1 2.1 0 0 1 3 3l-7 7" />
+    <path d="m9.2 13.6-2.4 2.4 3.2 3.2 2.2-2.6" />
+    <path d="m6.8 16-2.3 3.5h3.8" />
+  </svg>
+)
+export const IconEraser = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4.9 14.6 13.4 6a2 2 0 0 1 2.8 0l3.6 3.6a2 2 0 0 1 0 2.8l-7.2 7.2H9.9L4.9 14.6a2 2 0 0 1 0 0z" />
+    <path d="m9.3 10.2 6.3 6.3" />
+    <path d="M12.6 19.6h7" />
+  </svg>
+)
+export const IconLasso = (p: P) => (
+  <svg {...base(p)}>
+    <ellipse cx="12" cy="10" rx="8" ry="5.6" strokeDasharray="2.6 2.6" />
+    <path d="M9.4 15.4c-.6 1.9.2 3.5 2.2 4.6" />
+  </svg>
+)
+export const IconLaser = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="2.6" fill="currentColor" />
+    <path d="M12 3.5v2.4M12 18.1v2.4M3.5 12h2.4M18.1 12h2.4M6 6l1.7 1.7M16.3 16.3 18 18M6 18l1.7-1.7M16.3 7.7 18 6" />
+  </svg>
+)
+export const IconLayers = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="7.5" y="7.5" width="12" height="12" rx="2" />
+    <path d="M4.5 15.5V6.5a2 2 0 0 1 2-2h9" />
+  </svg>
+)

@@ -19,22 +19,23 @@ the live ink between the two devices.
 ## What's in it
 
 **On the iPad**
-- Two pens: **fountain** (gets thicker the harder you press) and **felt tip** (an even line). Tap the pen again for its options, Notability-style: a size slider with a live preview, 18 colours, and a colour picker for anything else.
+- Smooth, clean ink. Pencil jitter is filtered out as you write, every stroke is fitted to a smooth curve, and line width changes gradually instead of in blobs.
+- Three pens: **fountain** (gets thicker the harder you press), **ballpoint** (barely changes) and **felt tip** (an even line). Tap the pen again for its options, Notability-style: a size slider with a live preview, 18 colours plus a colour picker, how much **smoothing** to apply, and a switch to turn **pressure** off.
 - A highlighter that goes *under* the printed text, like a real one, and straightens itself when you underline a line of text.
 - Two erasers (whole stroke, or just what you rub), plus a "highlighter only" switch.
 - Lasso: circle writing or just tap a stroke to pick it up. Drag it with the Pencil or a finger, pull the corner to resize, use the top handle to turn it, or recolour, copy or delete it.
 - **Draw and hold** to clean up a shape: a wobbly line goes straight (and snaps level when it's nearly level), and circles, rectangles and triangles turn into clean shapes. Keep holding and move the Pencil to resize the shape or swing the line around. Handy for number lines and geometry.
-- A laser pointer that fades.
+- A laser pointer with a smooth, fading comet tail (or just a dot), in red, green, blue or purple.
 - Palm rejection: only the Pencil draws, and fingers scroll and zoom. (There's a "draw with my finger" switch if you need it.)
 - Pinch to zoom in and write small. The projector zooms in with you, or you can turn that off.
 - Two-finger tap undoes, three-finger tap redoes. Double-tap with a finger to zoom in or back out.
-- Add pages anywhere: blank (plain, graph, lined, dots) for working problems out, or a **photo**. Take a picture of a student's work and it's up on the projector, ready to write on, like a document camera.
+- Add pages anywhere: blank (plain, graph, big grid, lined, dots, or **number lines** 0–10) for working problems out, or a **photo**. Take a picture of a student's work and it's up on the projector, ready to write on, like a document camera.
 - The pods panel can be shown or hidden on the iPad. You edit pods on the laptop.
 - "Cover the projector" puts up an *Eyes up here!* screen.
-- Save the lesson as a PDF with your ink on it (to send to the class teacher, say).
+- Duplicate a page (ink and all), clear a page, or save the lesson as a PDF with your ink on it (to send to the class teacher, say).
 
 **On the projector (laptop)**
-- Pods, each on its own card with a title tab: **Notes** (Markdown + LaTeX math), **Timer**, **Checklist**, **Picture**. Pick a card colour per pod (plain, yellow sticky note, blue, green, pink).
+- Pods, each on its own card with a coloured label: **Notes** (Markdown + LaTeX math), **Timer**, **Checklist**, **Picture**. Pick a card colour per pod (white, yellow, blue, green, pink).
 - Notes pods can **keep** their text all lesson, or **wipe** with each page (each page gets its own notes, and they come back when you go back to that page). A wiping card hides itself on pages that have no notes.
 - Drag the edge to make the pods column wider or narrower; text size per pod.
 - Keyboard: <kbd>←</kbd> <kbd>→</kbd> pages, <kbd>E</kbd> edit pods, <kbd>P</kbd> hide pods, <kbd>B</kbd> cover, <kbd>F</kbd> full screen.
@@ -168,7 +169,8 @@ VITE_SUPABASE_ANON_KEY=...
 
 How it hangs together:
 
-- `src/board/Board.ts`: the drawing surface. Three stacked canvases (page + highlighter, ink, live stroke), camera with pinch-zoom and momentum scroll, all the pencil tools. Strokes are drawn with [perfect-freehand](https://github.com/steveruiz/perfect-freehand).
+- `src/board/Board.ts`: the drawing surface. Three stacked canvases (page + highlighter, ink, live stroke), camera with pinch-zoom and momentum scroll, all the pencil tools, and the laser (played back on the projector with a small buffer so it moves smoothly).
+- `src/ink/render.ts`: how ink is drawn. Pencil samples go through a 1€ filter, then a centripetal Catmull-Rom curve; pressure ink becomes a single smooth outline (split only at sharp corners), and even-width ink uses the browser's own round-capped lines.
 - `src/lib/pdf.ts`: renders PDF pages with pdf.js: a screen-sized copy of each page, plus a sharp render of just the visible area when zoomed in.
 - `src/lib/hub.ts`: the live link between your devices, a Supabase Realtime broadcast channel. Messages are batched about 20 times a second, and stroke points are merged.
 - `src/lib/session.ts`: one open lesson: loading, saving ink (about a second after you stop writing), and applying changes from the other device.

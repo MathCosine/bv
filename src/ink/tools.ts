@@ -1,4 +1,5 @@
 import type { PenStyle } from '../lib/types'
+import type { SmoothingLevel } from './render'
 
 export type ToolName = 'pen' | 'highlighter' | 'eraser' | 'lasso' | 'laser'
 export type EraserMode = 'stroke' | 'precise'
@@ -55,7 +56,22 @@ export interface ToolState {
   eraserHighlightOnly: boolean
   /** draw-and-hold turns a stroke into a clean line or shape */
   snap: boolean
+  /** how much hand wobble to iron out of the ink */
+  smoothing: SmoothingLevel
+  /** use Pencil pressure for line width */
+  pressure: boolean
+  laserColor: string
+  laserStyle: LaserStyle
 }
+
+export type LaserStyle = 'trail' | 'dot'
+
+export const LASER_COLORS = [
+  { name: 'Red', value: '#ff3b30' },
+  { name: 'Green', value: '#22c55e' },
+  { name: 'Blue', value: '#2f80ff' },
+  { name: 'Purple', value: '#a855f7' },
+]
 
 export const DEFAULT_TOOLS: ToolState = {
   tool: 'pen',
@@ -69,4 +85,8 @@ export const DEFAULT_TOOLS: ToolState = {
   eraserSize: ERASER_SIZES[1],
   eraserHighlightOnly: false,
   snap: true,
+  smoothing: 'medium',
+  pressure: true,
+  laserColor: LASER_COLORS[0].value,
+  laserStyle: 'trail',
 }

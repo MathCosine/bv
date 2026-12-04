@@ -1,4 +1,4 @@
-import { strokePath } from '../ink/stroke'
+import { paintStroke } from '../ink/render'
 import { renderPageToCanvas, type PDFDocumentProxy } from '../lib/pdf'
 import { PAGE_W, type PageRef, type Stroke } from '../lib/types'
 import { drawPaper } from './paper'
@@ -35,16 +35,8 @@ export async function renderThumb(
   const ctx = c.getContext('2d')!
   ctx.setTransform(c.width / PAGE_W, 0, 0, c.width / PAGE_W, 0, 0)
   ctx.globalCompositeOperation = 'multiply'
-  for (const s of strokes) {
-    if (s.tool !== 'highlighter') continue
-    ctx.fillStyle = s.color
-    ctx.fill(strokePath(s))
-  }
+  for (const s of strokes) if (s.tool === 'highlighter') paintStroke(ctx, s)
   ctx.globalCompositeOperation = 'source-over'
-  for (const s of strokes) {
-    if (s.tool !== 'pen') continue
-    ctx.fillStyle = s.color
-    ctx.fill(strokePath(s))
-  }
+  for (const s of strokes) if (s.tool === 'pen') paintStroke(ctx, s)
   return c
 }

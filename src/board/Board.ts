@@ -1,10 +1,11 @@
 import type { InkStore, Patch } from '../ink/store'
 import {
-  eraseFrom, lassoContains, outline, outlineToPath, pointInPolygon, round1, strokeHit, strokePath,
+  eraseFrom, lassoContains, pointInPolygon, round1, strokeHit,
   transformStroke, unionBounds,
 } from '../ink/stroke'
 import { recognize, scaleShape, shapeCenter, shapePoints, snapLineEnd, straighten, type Shape } from '../ink/shapes'
 import { DEFAULT_TOOLS, type ToolState } from '../ink/tools'
+import { bandPath, OneEuro, paintLive, paintStroke, SMOOTHING } from '../ink/render'
 import type { PdfPainter } from '../lib/pdf'
 import { uid } from '../lib/ids'
 import { PAGE_W, type Layout, type PageRef, type PenStyle, type Rect, type Stroke } from '../lib/types'
@@ -38,6 +39,13 @@ export interface LaserPoint {
   page: string
   x: number
   y: number
+  /** sender's clock, ms */
+  t: number
+  /** the pencil lifted here */
+  off?: boolean
+  /** colour and style (trail or dot) */
+  c?: string
+  s?: 'trail' | 'dot'
 }
 
 export interface SelMove {
@@ -91,6 +99,11 @@ type Action =
       snapBase: { shape: Shape; at: [number, number] } | null
       /** smoothed pencil pressure */
       ema: number
+      /** jitter filters for the pencil position, in screen pixels */
+      fx: OneEuro
+      fy: OneEuro
+      /** where the tip really is right now (the filtered ink trails it by a hair) */
+      tip: number[] | null
     }
   | { kind: 'erase'; pointerId: number; last: [number, number] | null; perPage: Map<string, { originals: Map<string, Stroke>; created: Set<string> }> }
   | { kind: 'lasso'; pointerId: number; box: PageBox; poly: number[]; travel: number }
@@ -109,7 +122,9 @@ interface Touch {
 const IDENTITY = [1, 0, 0, 1, 0, 0]
 const HOLD_MS = 520
 const GAP = 36 // units between pages in scroll layout
-const LASER_LIFE = 650
+const LASER_LIFE = 700 // ms the tail lasts
+const LASER_FADE = 450 // ms the dot lingers after the pencil lifts
+const LASER_DELAY = 70 // ms of buffering for remote playback
 
 export class Board {
   readonly el: HTMLDivElement
@@ -172,8 +187,11 @@ export class Board {
   // remote (things the other device is doing)
   private remoteLive = new Map<string, RemoteLive>()
   private remoteSel: { page: string; ids: Set<string>; m: number[] } | null = null
-  private laserTrail: (LaserPoint & { t: number })[] = []
-  private laserOn = false
+  /** laser samples, in the sender's clock */
+  private laserPts: LaserPoint[] = []
+  /** remote laser: our clock minus theirs, as low as we've seen it (i.e. the fastest delivery) */
+  private laserLag: number | null = null
+  private laserRemote = false
   private projectorAspect: number | null = null
   private followView: ViewInfo | null = null
 
@@ -518,13 +536,27 @@ export class Board {
   }
 
   remoteLaser(p: LaserPoint | null) {
-    if (p) {
-      this.laserTrail.push({ ...p, t: performance.now() })
-      this.laserOn = true
-    } else {
-      this.laserOn = false
+    if (!p || typeof p.t !== 'number') return
+    const lag = performance.now() - p.t
+    const prev = this.laserPts[this.laserPts.length - 1]
+    // The other device's clock restarted (it reloaded) or we were drawing a
+    // local laser: start the timeline afresh.
+    if (!this.laserRemote || this.laserLag == null || (prev && p.t < prev.t) || lag - this.laserLag > 3000) {
+      this.laserPts = []
+      this.laserLag = lag
+    } else if (lag < this.laserLag) {
+      this.laserLag = lag
     }
+    this.laserRemote = true
+    this.laserPts.push(p)
     this.invalidate('live')
+  }
+
+  /** Where in the laser's own timeline we're drawing right now. */
+  private laserClock(now: number): number {
+    // Remote points arrive in network batches; playing them back a hair
+    // later than the fastest delivery we've seen makes the motion smooth.
+    return this.laserRemote ? now - (this.laserLag ?? 0) - LASER_DELAY : now
   }
 
   remoteSelMove(s: SelMove | null) {
@@ -535,7 +567,7 @@ export class Board {
   clearRemote() {
     this.remoteLive.clear()
     this.remoteSel = null
-    this.laserOn = false
+    this.laserPts = []
     this.invalidate('ink', 'live', 'bg')
   }
 
@@ -622,9 +654,14 @@ export class Board {
         if (l.tool === 'highlighter') this.dirty.bg = true
       }
     }
-    if (this.laserTrail.length) {
-      this.laserTrail = this.laserTrail.filter((p) => now - p.t < LASER_LIFE)
-      if (!this.laserOn && this.laserTrail.length && now - this.laserTrail[this.laserTrail.length - 1].t > LASER_LIFE) this.laserTrail = []
+    if (this.laserPts.length) {
+      const T = this.laserClock(now)
+      // keep a little history behind the visible tail, then let it go
+      let drop = 0
+      while (drop < this.laserPts.length - 1 && this.laserPts[drop + 1].t < T - LASER_LIFE - 100) drop++
+      if (drop) this.laserPts.splice(0, drop)
+      const last = this.laserPts[this.laserPts.length - 1]
+      if (T - last.t > LASER_LIFE + LASER_FADE) this.laserPts = []
       this.dirty.live = true
     }
     if (this.dirty.bg) this.renderBg()
@@ -664,9 +701,13 @@ export class Board {
     for (const b of vis) {
       const sx = (b.x - this.cam.x) * k + this.swipeDx * dpr, sy = (b.y - this.cam.y) * k
       const sw = b.w * k, sh = b.h * k
-      // A sheet of paper sitting on the desk: a hard offset edge, no blur.
-      ctx.fillStyle = 'rgba(70, 58, 40, 0.16)'
-      ctx.fillRect(sx + 2 * dpr, sy + 3 * dpr, sw, sh)
+      // A soft shadow under the page: a few faint, growing layers (cheap to
+      // draw every frame, unlike a blurred shadow).
+      for (let i = 1; i <= 4; i++) {
+        const g = i * 1.6 * dpr
+        ctx.fillStyle = `rgba(16, 18, 27, ${0.045 - i * 0.007})`
+        ctx.fillRect(sx - g, sy - g + i * dpr, sw + 2 * g, sh + 2 * g)
+      }
       ctx.fillStyle = '#ffffff'
       ctx.fillRect(sx, sy, sw, sh)
 
@@ -717,36 +758,42 @@ export class Board {
         ctx.globalCompositeOperation = 'multiply'
         const hidden = this.hiddenIds(b.ref.id)
         for (const s of hl) {
-          if (hidden?.has(s.id)) continue
-          ctx.fillStyle = s.color
-          ctx.fill(strokePath(s))
+          if (!hidden?.has(s.id)) paintStroke(ctx, s)
         }
-        for (const [color, path] of liveHL) {
-          ctx.fillStyle = color
-          ctx.fill(path)
-        }
+        for (const l of liveHL) paintLive(ctx, l)
         ctx.restore()
       }
 
       ctx.setTransform(1, 0, 0, 1, 0, 0)
-      ctx.strokeStyle = 'rgba(40, 32, 20, 0.22)'
+      ctx.strokeStyle = 'rgba(16, 18, 27, 0.08)'
       ctx.lineWidth = 1
       ctx.strokeRect(Math.round(sx) + 0.5, Math.round(sy) + 0.5, Math.round(sw) - 1, Math.round(sh) - 1)
     }
     this.pdf?.dropDetailsExcept(keep)
   }
 
-  private liveHighlights(page: string): [string, Path2D][] {
-    const out: [string, Path2D][] = []
+  private liveHighlights(page: string): Stroke[] {
+    const out: Stroke[] = []
     const a = this.action
     if (a?.kind === 'draw' && a.stroke.tool === 'highlighter' && a.box.ref.id === page && a.stroke.pts.length) {
-      out.push([a.stroke.color, outlineToPath(outline(a.stroke))])
+      out.push({ ...a.stroke, pts: this.livePoints(a) })
     }
     for (const l of this.remoteLive.values()) {
       if (l.tool !== 'highlighter' || l.page !== page || !l.shown) continue
-      out.push([l.color, outlineToPath(outline({ tool: l.tool, size: l.size, sim: l.sim, shape: l.shape, pts: l.pts.slice(0, l.shown) }))])
+      out.push(this.remoteStroke(l))
     }
     return out
+  }
+
+  /** The stroke being drawn, reaching right up to the pencil tip. */
+  private livePoints(a: Extract<Action, { kind: 'draw' }>): number[] {
+    if (a.snapped) return a.stroke.pts
+    const extra = a.tip ? [...a.tip, ...a.predicted] : a.predicted
+    return extra.length ? a.stroke.pts.concat(extra) : a.stroke.pts
+  }
+
+  private remoteStroke(l: RemoteLive): Stroke {
+    return { id: '', tool: l.tool, color: l.color, size: l.size, sim: l.sim, style: l.style, shape: l.shape, pts: l.pts.slice(0, l.shown) }
   }
 
   private hiddenIds(page: string): Set<string> | null {
@@ -764,8 +811,7 @@ export class Board {
       ctx.save()
       this.pageTransform(ctx, b)
       this.clipPage(ctx, b)
-      ctx.fillStyle = s.color
-      ctx.fill(strokePath(s))
+      paintStroke(ctx, s)
       ctx.restore()
     }
     this.pendingInk = []
@@ -786,9 +832,7 @@ export class Board {
       this.clipPage(ctx, b)
       const hidden = this.hiddenIds(b.ref.id)
       for (const s of strokes) {
-        if (s.tool !== 'pen' || hidden?.has(s.id)) continue
-        ctx.fillStyle = s.color
-        ctx.fill(strokePath(s))
+        if (s.tool === 'pen' && !hidden?.has(s.id)) paintStroke(ctx, s)
       }
       ctx.restore()
     }
@@ -809,10 +853,10 @@ export class Board {
       if (visH < viewH - 4) {
         const top = ((viewH - visH) / 2) * z * dpr
         const bot = top + visH * z * dpr
-        ctx.fillStyle = 'rgba(60, 50, 30, 0.07)'
+        ctx.fillStyle = 'rgba(16, 18, 27, 0.06)'
         ctx.fillRect(0, 0, this.live.width, top)
         ctx.fillRect(0, bot, this.live.width, this.live.height - bot)
-        ctx.strokeStyle = 'rgba(194, 54, 31, 0.35)'
+        ctx.strokeStyle = 'rgba(47, 111, 237, 0.45)'
         ctx.setLineDash([6 * dpr, 6 * dpr])
         ctx.lineWidth = dpr
         ctx.beginPath()
@@ -829,9 +873,7 @@ export class Board {
       ctx.save()
       this.pageTransform(ctx, a.box)
       this.clipPage(ctx, a.box)
-      ctx.fillStyle = a.stroke.color
-      const pts = a.predicted.length ? a.stroke.pts.concat(a.predicted) : a.stroke.pts
-      ctx.fill(outlineToPath(outline({ ...a.stroke, pts })))
+      paintLive(ctx, { ...a.stroke, pts: this.livePoints(a) })
       ctx.restore()
     }
     if (a?.kind === 'draw' && a.stroke.tool === 'highlighter') this.dirty.bg = true
@@ -844,8 +886,7 @@ export class Board {
       ctx.save()
       this.pageTransform(ctx, b)
       this.clipPage(ctx, b)
-      ctx.fillStyle = l.color
-      ctx.fill(outlineToPath(outline({ tool: l.tool, size: l.size, sim: l.sim, style: l.style, shape: l.shape, pts: l.pts.slice(0, l.shown) })))
+      paintLive(ctx, this.remoteStroke(l))
       ctx.restore()
     }
 
@@ -859,8 +900,7 @@ export class Board {
         this.pageTransform(ctx, b, moving.m)
         for (const s of strokes) {
           ctx.globalCompositeOperation = s.tool === 'highlighter' ? 'multiply' : 'source-over'
-          ctx.fillStyle = s.color
-          ctx.fill(strokePath(s))
+          paintStroke(ctx, s)
         }
         ctx.restore()
       }
@@ -869,7 +909,7 @@ export class Board {
       const c = this.selectionCorners()
       if (c) {
         ctx.setTransform(1, 0, 0, 1, 0, 0)
-        ctx.strokeStyle = '#2f5d8a'
+        ctx.strokeStyle = '#2f6fed'
         ctx.lineWidth = 1.5 * dpr
         ctx.setLineDash([5 * dpr, 4 * dpr])
         ctx.beginPath()
@@ -908,60 +948,14 @@ export class Board {
       for (let i = 2; i < a.poly.length; i += 2) ctx.lineTo(a.poly[i], a.poly[i + 1])
       ctx.lineWidth = 1.5 / z
       ctx.setLineDash([6 / z, 5 / z])
-      ctx.strokeStyle = '#2f5d8a'
+      ctx.strokeStyle = '#2f6fed'
       ctx.stroke()
-      ctx.fillStyle = 'rgba(47, 93, 138, 0.06)'
+      ctx.fillStyle = 'rgba(47, 111, 237, 0.06)'
       ctx.fill()
       ctx.restore()
     }
 
-    // laser pointer: a fading tail drawn in a few chunks (one path each, so
-    // overlapping segments don't show up as beads), then a glowing dot
-    if (this.laserTrail.length) {
-      const pts = this.laserTrail
-      ctx.save()
-      ctx.lineCap = 'round'
-      ctx.lineJoin = 'round'
-      const CHUNKS = 5
-      const per = Math.max(2, Math.ceil(pts.length / CHUNKS))
-      for (let c = 0; c * per < pts.length - 1; c++) {
-        const from = c * per, to = Math.min(pts.length - 1, from + per)
-        const age = Math.min(1, (now - pts[to].t) / LASER_LIFE)
-        ctx.beginPath()
-        let started = false
-        for (let i = from; i <= to; i++) {
-          const p = pts[i]
-          const b = boxOf(p.page)
-          if (!b) continue
-          const [x, y] = this.screenOf(b, p.x, p.y)
-          if (!started || pts[i - 1]?.page !== p.page) ctx.moveTo(x * dpr, y * dpr)
-          else ctx.lineTo(x * dpr, y * dpr)
-          started = true
-        }
-        ctx.strokeStyle = `rgba(235, 45, 30, ${0.5 * (1 - age)})`
-        ctx.lineWidth = (4 + 4 * (1 - age)) * dpr
-        ctx.stroke()
-      }
-      const last = pts[pts.length - 1]
-      const b = boxOf(last.page)
-      if (b && (this.laserOn || now - last.t < LASER_LIFE)) {
-        const fade = this.laserOn ? 1 : 1 - (now - last.t) / LASER_LIFE
-        const [x, y] = this.screenOf(b, last.x, last.y)
-        const g = ctx.createRadialGradient(x * dpr, y * dpr, 0, x * dpr, y * dpr, 16 * dpr)
-        g.addColorStop(0, `rgba(255, 70, 50, ${0.9 * fade})`)
-        g.addColorStop(0.35, `rgba(240, 40, 25, ${0.55 * fade})`)
-        g.addColorStop(1, 'rgba(240, 40, 25, 0)')
-        ctx.fillStyle = g
-        ctx.beginPath()
-        ctx.arc(x * dpr, y * dpr, 16 * dpr, 0, Math.PI * 2)
-        ctx.fill()
-        ctx.fillStyle = `rgba(255, 245, 240, ${fade})`
-        ctx.beginPath()
-        ctx.arc(x * dpr, y * dpr, 2.5 * dpr, 0, Math.PI * 2)
-        ctx.fill()
-      }
-      ctx.restore()
-    }
+    if (this.laserPts.length) this.renderLaser(ctx, now, boxOf)
 
     // pencil hover / eraser ring
     if (this.hover && this.interactive) {
@@ -969,7 +963,7 @@ export class Board {
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       const t = this.tools
       if (t.tool === 'eraser' || a?.kind === 'erase') {
-        ctx.strokeStyle = 'rgba(40, 32, 20, 0.55)'
+        ctx.strokeStyle = 'rgba(16, 18, 27, 0.5)'
         ctx.lineWidth = dpr
         ctx.beginPath()
         ctx.arc(x * dpr, y * dpr, t.eraserSize * dpr, 0, Math.PI * 2)
@@ -983,6 +977,94 @@ export class Board {
         ctx.fill()
         ctx.globalAlpha = 1
       }
+    }
+  }
+
+  /**
+   * The laser: a glowing dot with a comet tail. The tail is one tapered,
+   * filled shape (never a chain of segments), so it can't bead or flicker.
+   */
+  private renderLaser(ctx: CanvasRenderingContext2D, now: number, boxOf: (id: string) => PageBox | undefined) {
+    const pts = this.laserPts
+    const T = this.laserClock(now)
+    // last sample at or before T
+    let i = -1
+    for (let k = pts.length - 1; k >= 0; k--) {
+      if (pts[k].t <= T) {
+        i = k
+        break
+      }
+    }
+    if (i < 0) return
+    const dpr = this.dpr
+    const cur = pts[i]
+    const color = cur.c ?? '#ff3b30'
+    const style = cur.s ?? 'trail'
+    // head: glide between samples instead of jumping
+    let hx = cur.x, hy = cur.y
+    const nxt = pts[i + 1]
+    if (nxt && !cur.off && nxt.page === cur.page && nxt.t > cur.t) {
+      const f = Math.min(1, (T - cur.t) / (nxt.t - cur.t))
+      hx = cur.x + (nxt.x - cur.x) * f
+      hy = cur.y + (nxt.y - cur.y) * f
+    }
+    const b = boxOf(cur.page)
+    if (!b) return
+    // how visible the head is: full while the pencil is down, fading after it lifts
+    const liftedAt = cur.off ? cur.t : null
+    const fade = liftedAt == null ? 1 : Math.max(0, 1 - (T - liftedAt) / LASER_FADE)
+    const [rgbR, rgbG, rgbB] = hexRgb(color)
+    const rgba = (a: number) => `rgba(${rgbR}, ${rgbG}, ${rgbB}, ${a})`
+
+    if (style === 'trail') {
+      const xs: number[] = [], ys: number[] = [], ws: number[] = []
+      const push = (x: number, y: number, t: number) => {
+        const age = (T - t) / LASER_LIFE
+        if (age > 1) return
+        const [sx, sy] = this.screenOf(b, x, y)
+        xs.push(sx * dpr)
+        ys.push(sy * dpr)
+        ws.push(Math.max(0, 9 * Math.pow(1 - Math.max(0, age), 1.4)) * dpr)
+      }
+      for (let k = 0; k <= i; k++) {
+        const p = pts[k]
+        if (p.page !== cur.page || T - p.t > LASER_LIFE) continue
+        // a lift splits the tail: only keep what came after the last lift
+        if (p.off && k < i) {
+          xs.length = ys.length = ws.length = 0
+          continue
+        }
+        push(p.x, p.y, p.t)
+      }
+      if (liftedAt == null) push(hx, hy, T)
+      if (xs.length > 1) {
+        ctx.save()
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        ctx.fillStyle = rgba(0.42)
+        ctx.fill(bandPath(xs, ys, ws))
+        ctx.restore()
+      }
+    }
+
+    if (fade > 0) {
+      const [x, y] = this.screenOf(b, hx, hy)
+      const X = x * dpr, Y = y * dpr
+      ctx.save()
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      const r = 17 * dpr
+      const g = ctx.createRadialGradient(X, Y, 0, X, Y, r)
+      g.addColorStop(0, rgba(0.95 * fade))
+      g.addColorStop(0.3, rgba(0.6 * fade))
+      g.addColorStop(1, rgba(0))
+      ctx.fillStyle = g
+      ctx.beginPath()
+      ctx.arc(X, Y, r, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = `rgba(255, 255, 255, ${0.95 * fade})`
+      ctx.beginPath()
+      ctx.arc(X, Y, 2.6 * dpr, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
     }
   }
 
@@ -1113,8 +1195,8 @@ export class Board {
     }
   }
 
-  private pressure(e: PointerEvent): number {
-    if (e.pointerType !== 'pen') return 0.5
+  private pressureOf(e: PointerEvent): number {
+    if (e.pointerType !== 'pen' || !this.tools.pressure) return 0.5
     const p = e.pressure || 0.5
     // Apple Pencil reports fairly low pressure for normal writing; lift it a little.
     return Math.min(1, Math.max(0.08, Math.pow(p, 0.8)))
@@ -1141,7 +1223,7 @@ export class Board {
         this.action = { kind: 'none', pointerId: e.pointerId }
         return
       }
-      const p0 = this.pressure(e)
+      const p0 = this.pressureOf(e)
       const stroke: Stroke = {
         id: uid(),
         tool,
@@ -1149,9 +1231,16 @@ export class Board {
         size: tool === 'pen' ? t.penSize : t.hlSize,
         pts: [round1(dx - box.x), round1(dy - box.y), Math.round(p0 * 100) / 100],
         sim: e.pointerType !== 'pen' || undefined,
-        style: tool === 'pen' && t.penStyle === 'felt' ? 'felt' : undefined,
+        style: tool === 'pen' && t.penStyle !== 'fountain' ? t.penStyle : undefined,
       }
-      const a: Action = { kind: 'draw', pointerId: e.pointerId, stroke, box, predicted: [], anchor: [sx, sy], holdTimer: 0, snapped: null, snapBase: null, ema: p0 }
+      const f = SMOOTHING[t.smoothing] ?? SMOOTHING.medium
+      const a: Action = {
+        kind: 'draw', pointerId: e.pointerId, stroke, box, predicted: [], anchor: [sx, sy], holdTimer: 0,
+        snapped: null, snapBase: null, ema: p0,
+        fx: new OneEuro(f.minCutoff, f.beta), fy: new OneEuro(f.minCutoff, f.beta), tip: null,
+      }
+      a.fx.filter(sx, e.timeStamp)
+      a.fy.filter(sy, e.timeStamp)
       this.action = a
       if (t.snap) a.holdTimer = window.setTimeout(() => this.trySnap(), HOLD_MS)
       this.hooks.onLive?.({ k: 'begin', id: stroke.id, page: box.ref.id, tool, color: stroke.color, size: stroke.size, sim: !!stroke.sim, style: stroke.style, pts: stroke.pts.slice() })
@@ -1169,6 +1258,9 @@ export class Board {
       this.action = { kind: 'lasso', pointerId: e.pointerId, box, poly: [dx - box.x, dy - box.y], travel: 0 }
     } else if (tool === 'laser') {
       this.action = { kind: 'laser', pointerId: e.pointerId }
+      // a fresh press starts a fresh tail
+      this.laserPts = []
+      this.laserRemote = false
       this.laserAt(dx, dy)
     }
   }
@@ -1204,16 +1296,19 @@ export class Board {
       const pen = e.pointerType === 'pen'
       for (const ev of list) {
         const [lx, ly] = this.local(ev)
-        const [dx, dy] = this.toDoc(lx, ly)
+        // Filter out hand jitter before it becomes ink.
+        const [dx, dy] = this.toDoc(a.fx.filter(lx, ev.timeStamp), a.fy.filter(ly, ev.timeStamp))
         const x = round1(dx - a.box.x), y = round1(dy - a.box.y)
-        const n = pts.length
-        // Skip duplicate samples; they make perfect-freehand wobble.
-        if (Math.abs(pts[n - 3] - x) < 0.15 && Math.abs(pts[n - 2] - y) < 0.15) continue
-        // Smooth the pressure: raw Pencil pressure jitters, which shows up
-        // as lumpy line width.
-        const raw = this.pressure(ev)
-        a.ema = pen ? a.ema * 0.55 + raw * 0.45 : raw
+        // Smooth the pressure too: raw Pencil pressure jitters, which shows
+        // up as lumpy line width.
+        const raw = this.pressureOf(ev)
+        a.ema = pen ? a.ema * 0.6 + raw * 0.4 : raw
         const p = Math.round(a.ema * 100) / 100
+        const [tx, ty] = this.toDoc(lx, ly)
+        a.tip = [round1(tx - a.box.x), round1(ty - a.box.y), p]
+        const n = pts.length
+        // skip samples that land on the last one
+        if (Math.abs(pts[n - 3] - x) < 0.2 && Math.abs(pts[n - 2] - y) < 0.2) continue
         // The very first sample's pressure is often off; borrow the second's.
         if (n === 3) pts[2] = p
         pts.push(x, y, p)
@@ -1324,6 +1419,12 @@ export class Board {
       clearTimeout(a.holdTimer)
       if (!cancel && a.stroke.pts.length >= 3) {
         let stroke = a.stroke
+        // The filtered ink trails the pencil a touch; finish where it lifted.
+        const tip = a.tip
+        const n = stroke.pts.length
+        if (!a.snapped && tip && Math.hypot(tip[0] - stroke.pts[n - 3], tip[1] - stroke.pts[n - 2]) > 0.3) {
+          stroke = { ...stroke, pts: stroke.pts.concat(tip) }
+        }
         // Highlighting a line of text: straighten it out.
         if (stroke.tool === 'highlighter' && !a.snapped && this.tools.hlStraight) {
           const line = straighten(stroke.pts)
@@ -1366,8 +1467,13 @@ export class Board {
         this.select(s.page, moved)
       }
     } else if (a.kind === 'laser') {
-      this.laserOn = false
-      this.hooks.onLaser?.(null)
+      const last = this.laserPts[this.laserPts.length - 1]
+      if (last) {
+        const off: LaserPoint = { ...last, t: performance.now(), off: true }
+        this.laserPts.push(off)
+        this.hooks.onLaser?.(off)
+      }
+      this.invalidate('live')
     }
   }
 
@@ -1469,9 +1575,16 @@ export class Board {
   private laserAt(dx: number, dy: number) {
     const box = this.boxAt(dx, dy, 30)
     if (!box) return
-    const p = { page: box.ref.id, x: round1(dx - box.x), y: round1(dy - box.y) }
-    this.laserTrail.push({ ...p, t: performance.now() })
-    this.laserOn = true
+    const p: LaserPoint = {
+      page: box.ref.id,
+      x: round1(dx - box.x),
+      y: round1(dy - box.y),
+      t: Math.round(performance.now()),
+      c: this.tools.laserColor,
+      s: this.tools.laserStyle,
+    }
+    this.laserRemote = false
+    this.laserPts.push(p)
     this.hooks.onLaser?.(p)
     this.invalidate('live')
   }
@@ -1719,3 +1832,9 @@ function isIdentity(m: number[]) {
   return m.every((v, i) => Math.abs(v - IDENTITY[i]) < 1e-6)
 }
 
+
+function hexRgb(hex: string): [number, number, number] {
+  const h = hex.replace('#', '')
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16) || 0xff3b30
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}

@@ -38,7 +38,7 @@ export function PodColumn({ pods, ctx }: { pods: Pod[]; ctx: PodContext }) {
       ))}
       {ctx.editing && ctx.onAdd && (
         <button className="pod-add" onClick={ctx.onAdd}>
-          <IconPlus width={18} height={18} /> add a pod
+          <IconPlus width={18} height={18} /> Add a pod
         </button>
       )}
       {!ctx.editing && !visible.length && <div className="pods-empty" />}

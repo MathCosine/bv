@@ -33,6 +33,50 @@ export function drawPaper(ctx: CanvasRenderingContext2D, paper: Paper, w: number
     ctx.lineWidth = Math.max(hair * 1.5, 1)
     ctx.strokeStyle = 'rgba(70, 120, 170, 0.42)'
     ctx.stroke(major)
+  } else if (paper === 'biggrid') {
+    // big squares for little hands: 20 across
+    const big = GRID * 2
+    const lines = new Path2D()
+    for (let x = Math.ceil(x0 / big) * big; x <= x1; x += big) {
+      lines.moveTo(x, y0)
+      lines.lineTo(x, y1)
+    }
+    for (let y = Math.ceil(y0 / big) * big; y <= y1; y += big) {
+      lines.moveTo(x0, y)
+      lines.lineTo(x1, y)
+    }
+    ctx.lineWidth = Math.max(hair * 1.2, 0.9)
+    ctx.strokeStyle = 'rgba(70, 120, 170, 0.34)'
+    ctx.stroke(lines)
+  } else if (paper === 'numberline') {
+    // number lines, 0 to 10, stacked down the page
+    const gap = 150
+    const left = 80, right = w - 80
+    const step = (right - left) / 10
+    for (let y = 120; y <= h - 60; y += gap) {
+      if (y < y0 - 30 || y > y1 + 30) continue
+      ctx.strokeStyle = 'rgba(40, 45, 60, 0.55)'
+      ctx.lineWidth = Math.max(hair * 1.5, 1.6)
+      ctx.beginPath()
+      ctx.moveTo(left - 30, y)
+      ctx.lineTo(right + 30, y)
+      ctx.stroke()
+      for (let i = 0; i <= 10; i++) {
+        const x = left + i * step
+        ctx.beginPath()
+        ctx.moveTo(x, y - 14)
+        ctx.lineTo(x, y + 14)
+        ctx.stroke()
+      }
+      for (const dir of [-1, 1]) {
+        const xe = dir < 0 ? left - 30 : right + 30
+        ctx.beginPath()
+        ctx.moveTo(xe - dir * 12, y - 9)
+        ctx.lineTo(xe, y)
+        ctx.lineTo(xe - dir * 12, y + 9)
+        ctx.stroke()
+      }
+    }
   } else if (paper === 'lines') {
     const gap = 34
     const top = 90
@@ -67,6 +111,8 @@ export function drawPaper(ctx: CanvasRenderingContext2D, paper: Paper, w: number
 export const PAPER_LABELS: Record<Paper, string> = {
   plain: 'Plain',
   grid: 'Graph',
+  biggrid: 'Big grid',
   lines: 'Lined',
   dots: 'Dots',
+  numberline: 'Number lines',
 }

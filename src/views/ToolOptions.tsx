@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
-import { outline, outlineToSvg } from '../ink/stroke'
+import { strokeSvg, type SmoothingLevel } from '../ink/render'
 import {
-  ERASER_SIZES, HIGHLIGHT_MAX, HIGHLIGHT_MIN, HIGHLIGHT_PALETTE, PEN_MAX, PEN_MIN, PEN_PALETTE,
+  ERASER_SIZES, HIGHLIGHT_MAX, HIGHLIGHT_MIN, HIGHLIGHT_PALETTE, LASER_COLORS, PEN_MAX, PEN_MIN, PEN_PALETTE,
   type ToolState,
 } from '../ink/tools'
 import type { PenStyle } from '../lib/types'
@@ -16,17 +16,17 @@ function Preview({ tools }: { tools: ToolState }) {
   const d = useMemo(() => {
     const hl = tools.tool === 'highlighter'
     const pts: number[] = []
-    for (let i = 0; i <= 60; i++) {
-      const t = i / 60
-      const x = 12 + t * 216
+    for (let i = 0; i <= 80; i++) {
+      const t = i / 80
+      const x = 14 + t * 212
       const y = hl ? 30 : 30 + Math.sin(t * Math.PI * 2.2) * 13
       // press harder in the middle of the stroke, like a real one
-      const p = 0.25 + 0.6 * Math.sin(t * Math.PI)
+      const p = tools.pressure ? 0.2 + 0.65 * Math.sin(t * Math.PI) : 0.5
       pts.push(x, y, p)
     }
-    const size = (hl ? tools.hlSize : tools.penSize) * 1.15
-    return outlineToSvg(outline({ tool: hl ? 'highlighter' : 'pen', size, style: tools.penStyle, pts }))
-  }, [tools.tool, tools.penSize, tools.hlSize, tools.penStyle])
+    const size = (hl ? tools.hlSize : tools.penSize) * 1.2
+    return strokeSvg({ tool: hl ? 'highlighter' : 'pen', size, style: tools.penStyle === 'fountain' ? undefined : tools.penStyle, pts })
+  }, [tools.tool, tools.penSize, tools.hlSize, tools.penStyle, tools.pressure])
   const color = tools.tool === 'highlighter' ? tools.hlColor : tools.penColor
   return (
     <svg className="tool-preview" viewBox="0 0 240 60" aria-hidden>
@@ -40,7 +40,7 @@ function Palette({ colors, value, onPick }: { colors: string[]; value: string; o
   return (
     <div className="palette">
       {colors.map((c) => (
-        <button key={c} className={`sw${c === value ? ' on' : ''}`} style={{ background: c }} onClick={() => onPick(c)} aria-label={c} />
+        <button key={c} className={`sw${c === value ? ' on' : ''}${c === '#ffffff' ? ' light' : ''}`} style={{ background: c }} onClick={() => onPick(c)} aria-label={c} />
       ))}
       <label className={`sw sw-custom${custom ? ' on' : ''}`} style={custom ? { background: value } : undefined} title="Any colour">
         <input type="color" value={value} onChange={(e) => onPick(e.target.value)} />
@@ -49,29 +49,59 @@ function Palette({ colors, value, onPick }: { colors: string[]; value: string; o
   )
 }
 
+export function Seg<T extends string>({ value, options, onPick }: { value: T; options: { id: T; label: string }[]; onPick: (v: T) => void }) {
+  return (
+    <div className="seg full">
+      {options.map((o) => (
+        <button key={o.id} className={value === o.id ? 'on' : ''} onClick={() => onPick(o.id)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function Switch({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: React.ReactNode }) {
+  return (
+    <label className="switch-row">
+      <span>{children}</span>
+      <input type="checkbox" className="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    </label>
+  )
+}
+
+const PEN_STYLES: { id: PenStyle; label: string }[] = [
+  { id: 'fountain', label: 'Fountain' },
+  { id: 'ballpoint', label: 'Ballpoint' },
+  { id: 'felt', label: 'Felt tip' },
+]
+
+const SMOOTH: { id: SmoothingLevel; label: string }[] = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+]
+
 export function ToolOptions({ tools, onChange }: Props) {
   const t = tools
   const set = (p: Partial<ToolState>) => onChange({ ...t, ...p })
   if (t.tool === 'pen') {
-    const styles: { id: PenStyle; label: string }[] = [
-      { id: 'fountain', label: 'Fountain' },
-      { id: 'felt', label: 'Felt tip' },
-    ]
     return (
       <div className="tool-opts">
         <Preview tools={t} />
-        <div className="seg small full">
-          {styles.map((s) => (
-            <button key={s.id} className={t.penStyle === s.id ? 'on' : ''} onClick={() => set({ penStyle: s.id })}>
-              {s.label}
-            </button>
-          ))}
-        </div>
+        <Seg value={t.penStyle} options={PEN_STYLES} onPick={(penStyle) => set({ penStyle })} />
         <label className="slider">
-          <span>Thickness</span>
+          <span>Size</span>
           <input type="range" min={PEN_MIN} max={PEN_MAX} step={0.1} value={t.penSize} onChange={(e) => set({ penSize: Number(e.target.value) })} />
         </label>
         <Palette colors={PEN_PALETTE} value={t.penColor} onPick={(c) => set({ penColor: c })} />
+        <div className="opt-group">
+          <div className="opt-label">Smoothing</div>
+          <Seg value={t.smoothing} options={SMOOTH} onPick={(smoothing) => set({ smoothing })} />
+        </div>
+        <Switch checked={t.pressure} onChange={(pressure) => set({ pressure })}>
+          Pressure changes thickness
+        </Switch>
       </div>
     )
   }
@@ -80,44 +110,57 @@ export function ToolOptions({ tools, onChange }: Props) {
       <div className="tool-opts">
         <Preview tools={t} />
         <label className="slider">
-          <span>Thickness</span>
+          <span>Size</span>
           <input type="range" min={HIGHLIGHT_MIN} max={HIGHLIGHT_MAX} step={1} value={t.hlSize} onChange={(e) => set({ hlSize: Number(e.target.value) })} />
         </label>
         <Palette colors={HIGHLIGHT_PALETTE} value={t.hlColor} onPick={(c) => set({ hlColor: c })} />
-        <label className="check-row tight">
-          <input type="checkbox" checked={t.hlStraight} onChange={(e) => set({ hlStraight: e.target.checked })} />
+        <Switch checked={t.hlStraight} onChange={(hlStraight) => set({ hlStraight })}>
           Straighten when I let go
-        </label>
+        </Switch>
       </div>
     )
   }
   if (t.tool === 'eraser') {
     return (
       <div className="tool-opts">
-        <div className="seg small full">
-          <button className={t.eraserMode === 'stroke' ? 'on' : ''} onClick={() => set({ eraserMode: 'stroke' })}>Whole stroke</button>
-          <button className={t.eraserMode === 'precise' ? 'on' : ''} onClick={() => set({ eraserMode: 'precise' })}>Just what I rub</button>
-        </div>
-        <div className="seg small full">
-          {ERASER_SIZES.map((s, i) => (
-            <button key={s} className={t.eraserSize === s ? 'on' : ''} onClick={() => set({ eraserSize: s })}>
-              {['Small', 'Medium', 'Large'][i]}
-            </button>
+        <Seg
+          value={t.eraserMode}
+          options={[{ id: 'stroke', label: 'Whole stroke' }, { id: 'precise', label: 'Just what I rub' }]}
+          onPick={(eraserMode) => set({ eraserMode })}
+        />
+        <Seg
+          value={String(t.eraserSize)}
+          options={ERASER_SIZES.map((s, i) => ({ id: String(s), label: ['Small', 'Medium', 'Large'][i] }))}
+          onPick={(v) => set({ eraserSize: Number(v) })}
+        />
+        <Switch checked={t.eraserHighlightOnly} onChange={(eraserHighlightOnly) => set({ eraserHighlightOnly })}>
+          Only erase highlighter
+        </Switch>
+      </div>
+    )
+  }
+  if (t.tool === 'laser') {
+    return (
+      <div className="tool-opts">
+        <div className="palette laser">
+          {LASER_COLORS.map((c) => (
+            <button key={c.value} className={`sw${t.laserColor === c.value ? ' on' : ''}`} style={{ background: c.value }} onClick={() => set({ laserColor: c.value })} aria-label={c.name} />
           ))}
         </div>
-        <label className="check-row tight">
-          <input type="checkbox" checked={t.eraserHighlightOnly} onChange={(e) => set({ eraserHighlightOnly: e.target.checked })} />
-          Only erase highlighter
-        </label>
+        <Seg
+          value={t.laserStyle}
+          options={[{ id: 'trail', label: 'Dot and trail' }, { id: 'dot', label: 'Just a dot' }]}
+          onPick={(laserStyle) => set({ laserStyle })}
+        />
+        <p className="opt-hint">The class sees it fade away. Nothing is saved.</p>
       </div>
     )
   }
-  if (t.tool === 'lasso') {
-    return (
-      <div className="tool-opts hint-only">
-        Circle some writing to pick it up, or tap one stroke. Drag it to move. The round handles resize and turn it.
-      </div>
-    )
-  }
-  return <div className="tool-opts hint-only">Point with the Pencil. The class sees a red dot that fades away. Nothing is saved.</div>
+  return (
+    <div className="tool-opts">
+      <p className="opt-hint">
+        Circle some writing to pick it up, or tap a single stroke. Drag it to move it. The round handles resize and turn it.
+      </p>
+    </div>
+  )
 }

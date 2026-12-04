@@ -287,32 +287,29 @@ export function ProjectorView({ session, hub, backend, onExit }: Props) {
         <div className="cover">
           <p>
             Eyes up here!
-            <svg viewBox="0 0 120 10" preserveAspectRatio="none" aria-hidden>
-              <path d="M2 6C22 3 40 8 62 5s40-3 56 1" />
-            </svg>
           </p>
         </div>
       )}
 
       <div className={`chrome${idle && !editing && !openPod ? ' hide' : ''}`}>
         <button onClick={onExit} title="Back to lessons">
-          <IconBack width={16} height={16} /> lessons
+          <IconBack width={16} height={16} /> Lessons
         </button>
         <button className={editing ? 'on' : ''} onClick={() => { setEditing(!editing); setOpenPod(null) }}>
-          <IconSliders width={16} height={16} /> {editing ? 'done editing' : 'edit pods'} <kbd>E</kbd>
+          <IconSliders width={16} height={16} /> {editing ? 'Done' : 'Edit pods'} <kbd>E</kbd>
         </button>
         <button onClick={() => session.setSettings({ showPods: !showPods })}>
-          <IconSidebar width={16} height={16} /> {showPods ? 'hide pods' : 'show pods'} <kbd>P</kbd>
+          <IconSidebar width={16} height={16} /> {showPods ? 'Hide pods' : 'Show pods'} <kbd>P</kbd>
         </button>
         <button className={session.cover ? 'on' : ''} onClick={() => session.setCover(!session.cover)}>
-          <IconEyeOff width={16} height={16} /> cover <kbd>B</kbd>
+          <IconEyeOff width={16} height={16} /> Cover <kbd>B</kbd>
         </button>
         <button onClick={toggleFullscreen}>
-          <IconExpand width={16} height={16} /> full screen <kbd>F</kbd>
+          <IconExpand width={16} height={16} /> Full screen <kbd>F</kbd>
         </button>
         <span className="status">
           <i className={`dot ${hub.status !== 'live' ? 'bad' : padHere ? 'live' : 'warn'}`} />
-          {hub.status !== 'live' ? 'offline' : padHere ? 'iPad connected' : 'iPad not here · ← → change page'}
+          {hub.status !== 'live' ? 'Offline' : padHere ? 'iPad connected' : 'iPad not here · ← → to turn pages'}
           {' · '}
           {index + 1}/{lesson.pages.length}
         </span>
